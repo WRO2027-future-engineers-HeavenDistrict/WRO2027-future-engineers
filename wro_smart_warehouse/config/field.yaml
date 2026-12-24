@@ -1,0 +1,89 @@
+# WRO 2027 Future Engineers, Advanced: the ONLY place where dimensions live.
+#
+# Units: millimetres, grams, hex colours.
+# Frame: origin = field centre, z = 0 is the floor, +Y points to the workbench,
+#        +X is to the right when you face the workbench.
+#
+# Source of every value:  (K) written in the rules
+#                         (M) measured from the official mat, may be a few mm off
+#                         (V) our own assumption, check against the real field
+
+field:
+  size: [2286, 2362]          # K  inner size, X Y
+  wall_height: 100            # K
+  wall_thickness: 20          # V  walls stand outside the inner area
+  wall_color: "#FFFFFF"       # K
+
+racks:
+  row_x: [-520, 0, 520]       # M  row centres: bays 1-3, 4-6, 7-9
+  depth: 120                  # K  along X
+  height: 315                 # K
+  frame_y: [171.5, -143.5, -458.5, -773.5]   # M  shared upright frames
+  frame_thickness: 15         # M  along Y
+  bar: 15                     # V  leg and floor bar cross-section
+  shelf_top_z: [135, 225, 315]  # K
+  shelf_thickness: 15         # K
+  edge_strip: 5               # V  depth of the red strip on both long edges
+  color: "#000000"            # K
+  edge_color: "#CE4A4A"       # K
+  bay_y: [14, -301, -616]     # M  in every row the lowest number is nearest the bench
+  box_shelf: 1                # K  boxes stand on shelf_top_z[1], the middle shelf
+
+workbench:
+  size: [720, 120, 45]        # K
+  center: [0, 1121]           # M
+  top_thickness: 15           # V
+  leg_thickness: 15           # V
+  leg_x: [-352.5, 0, 352.5]   # M  black marks on the mat
+  color: "#000000"            # K
+  box_x: [-240, -80, 80, 240]
+
+box:                          # open-topped box on pallet feet
+  size: [100, 80, 50]         # K  outer
+  feet_height: 12             # K
+  # Two runners along the 100 mm side, at the outer edges. Between them the box is open
+  # from one 80 mm face to the other. All measured from figure 7 of the rules, +-1 mm.
+  runner_width: 12.6          # M
+  foot_length: 12.5           # M  each runner has a foot at both ends and in the middle
+  runner_bar: 2.3             # M  floor bar that joins the feet; the windows are above it
+  wall: 3                     # V
+  mass: 63
+  color: "#00D072"            # K
+
+cone:
+  height: 120                 # K
+  base: 85                    # K  square side
+  base_thickness: 5           # V
+  bottom_diameter: 65         # V
+  top_diameter: 14            # V
+  mass: 47
+  color: "#FFBD3B"            # K
+  stripe_color: "#FFFFFF"
+  bands_from_top: [30, 15, 20, 15]   # K  orange, white, orange, white, rest orange
+  corridor_x: [-780, -260, 260, 780] # M  corridors 1-4
+  spot_y: [136, -738]                # M
+
+products:
+  color: "#E6E6E6"            # K
+  cylinder: {size: [40, 40, 30], mass: 13}   # K
+  pyramid: {size: [40, 40, 30], mass: 8}     # K
+  block: {size: [40, 40, 30], mass: 16}      # K
+
+order_areas:                  # printed on the mat, areas 1-6
+  size: [80, 120]             # K
+  x: [-926, -768, -609, 609, 768, 926]       # M
+  y: 1048                     # M
+
+cards:
+  size: [80, 120]             # K  X Y, card top points to +Y
+  thickness: 0.5              # V
+  dot_diameter: 16            # V
+  dot_offset: [24, 38]        # V  column / row distance from the card centre
+
+stations:                     # charging stations, flat graphics only
+  left: [-1001, 731]          # M
+  right: [1001, 731]          # M
+
+zones:                        # information for other code, nothing is drawn
+  workbench: {x: [-501, 501], y_min: 729}    # M
+  storage_y_max: 179                         # M

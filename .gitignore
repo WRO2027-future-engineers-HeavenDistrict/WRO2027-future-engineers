@@ -1,0 +1,14 @@
+# colcon output
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Generated worlds (made again at every launch)
+world.sdf
+answer_key.json
+verification/

@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Run a world in Gazebo without a window, measure it and take pictures.
+
+Checks that everything that can move stays where it was put, and reports the real
+time factor. Pictures and report.json go to the output folder.
+"""
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+from ament_index_python.packages import get_package_share_directory
+from gz.msgs10.image_pb2 import Image as ImageMsg
+from gz.msgs10.pose_v_pb2 import Pose_V
+from gz.msgs10.world_stats_pb2 import WorldStatistics
+from gz.transport13 import Node
+from PIL import Image
+
+from wro_smart_warehouse.layout import make_layout
+from wro_smart_warehouse.world import WORLD_NAME, camera_poses, load_config, write_world
+
+MAX_SHIFT_MM = 2.0
+MAX_TILT_DEG = 1.0
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--mission', type=int, choices=(1, 2), required=True)
+parser.add_argument('--seed', type=int, default=1)
+parser.add_argument('--out', required=True, help='output folder')
+parser.add_argument('--seconds', type=float, default=10.0, help='simulated time')
+parser.add_argument('--no-cameras', action='store_true', help='measure speed without rendering')
+args = parser.parse_args()
+
+share = Path(get_package_share_directory('wro_smart_warehouse'))
+out = Path(args.out).resolve()
+cfg, layout = load_config(share / 'config' / 'field.yaml'), make_layout(args.mission, args.seed)
+cameras = [] if args.no_cameras else list(camera_poses(cfg, layout))
+world = write_world(cfg, layout, out, cameras=bool(cameras))
+
+# Start poses, straight from the world file.
+start = {}
+for model in ET.parse(world).getroot().iter('model'):
+    if model.find('static').text == 'false':
+        start[model.get('name')] = [float(v) for v in model.find('pose').text.split()[:3]]
+
+poses, images, stats = {}, {}, []
+
+
+def on_pose(msg):
+    for p in msg.pose:
+        if p.name in start:
+            poses[p.name] = ((p.position.x, p.position.y, p.position.z),
+                             (p.orientation.x, p.orientation.y))
+
+
+def on_stats(msg):
+    stats.append((msg.sim_time.sec + msg.sim_time.nsec * 1e-9,
+                  msg.real_time.sec + msg.real_time.nsec * 1e-9))
+
+
+env = dict(os.environ)
+# A partition of our own keeps other running simulations out of the measurement.
+env['GZ_PARTITION'] = os.environ['GZ_PARTITION'] = f'wro_verify_{os.getpid()}'
+env['GZ_SIM_RESOURCE_PATH'] = f"{share.parent}:{env.get('GZ_SIM_RESOURCE_PATH', '')}"
+
+node = Node()
+node.subscribe(Pose_V, f'/world/{WORLD_NAME}/dynamic_pose/info', on_pose)
+node.subscribe(WorldStatistics, f'/world/{WORLD_NAME}/stats', on_stats)
+for camera in cameras:
+    node.subscribe(ImageMsg, f'/{camera}', lambda msg, name=camera: images.update({name: msg}))
+
+started = time.time()
+log = open(out / 'gazebo.log', 'w')
+gazebo = subprocess.Popen(['gz', 'sim', '-r', '-s', '--headless-rendering', '-v', '3', str(world)],
+                          env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+try:
+    deadline = time.time() + 120
+    while (not stats or stats[-1][0] < args.seconds) and time.time() < deadline:
+        if gazebo.poll() is not None:
+            sys.exit(f'Gazebo stopped early, see {out / "gazebo.log"}')
+        time.sleep(0.1)
+finally:
+    # Only the process group started above.
+    os.killpg(gazebo.pid, 2)
+    try:
+        gazebo.wait(10)
+    except subprocess.TimeoutExpired:
+        os.killpg(gazebo.pid, 9)
+
+if not stats or stats[-1][0] < args.seconds:
+    sys.exit('timed out before the requested simulated time')
+
+moved = {}
+for name, (x, y, z) in start.items():
+    if name not in poses:
+        sys.exit(f'no pose received for {name}')
+    (px, py, pz), (qx, qy) = poses[name]
+    moved[name] = {
+        'shift_mm': round(1000 * math.dist((x, y, z), (px, py, pz)), 3),
+        # Angle between the model's z axis and straight up.
+        'tilt_deg': round(math.degrees(math.acos(max(-1, min(1, 1 - 2 * (qx * qx + qy * qy))))), 3),
+    }
+
+# Skip the first second, when Gazebo is still loading.
+first = next(s for s in stats if s[0] >= 1.0)
+rtf = (stats[-1][0] - first[0]) / (stats[-1][1] - first[1])
+
+for name, msg in images.items():
+    Image.frombytes('RGB', (msg.width, msg.height), msg.data).save(out / f'{name}.png')
+
+# The renderer writes the name of the graphics card to its own log.
+renderer = None
+ogre_log = Path.home() / '.gz' / 'rendering' / 'ogre2.log'
+if ogre_log.exists() and ogre_log.stat().st_mtime >= started:
+    renderer = next((line.split('GL_RENDERER = ')[1] for line in ogre_log.read_text().splitlines()
+                     if 'GL_RENDERER = ' in line), None)
+
+ok = all(v['shift_mm'] <= MAX_SHIFT_MM and v['tilt_deg'] <= MAX_TILT_DEG for v in moved.values())
+ok = ok and set(images) == set(cameras)
+report = {
+    'ok': ok, 'mission': args.mission, 'seed': args.seed,
+    'simulated_seconds': round(stats[-1][0], 2), 'real_time_factor': round(rtf, 3),
+    'max_shift_mm': max(v['shift_mm'] for v in moved.values()),
+    'max_tilt_deg': max(v['tilt_deg'] for v in moved.values()),
+    'pictures': sorted(images),
+    'renderer': renderer,
+    'objects': moved,
+}
+(out / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
+print(json.dumps({k: v for k, v in report.items() if k != 'objects'}, indent=2))
+sys.exit(0 if ok else 1)
